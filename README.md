@@ -7,9 +7,7 @@ fail.
 
 **It runs on a laptop with no Docker, no broker and no cloud account.** Four
 commands, about a minute, and everything below is live.
-
 ---
-
 ## Quick start
 
 ```bash
