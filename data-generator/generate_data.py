@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -34,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pulse.config import GENERATOR, PATHS  # noqa: E402
 from pulse.logging_utils import banner, get_logger, timed  # noqa: E402
+from etl.extract.api_source import FALLBACK_ANCHORS, QUOTE_CURRENCIES  # noqa: E402
 
 log = get_logger("generator")
 
@@ -161,6 +163,29 @@ def daily_demand_curve(days: pd.DatetimeIndex) -> np.ndarray:
 # --------------------------------------------------------------------------- #
 # Generator
 # --------------------------------------------------------------------------- #
+# --------------------------------------------------------------------------- #
+# Seeded defects
+# --------------------------------------------------------------------------- #
+# Every defect the data-quality layer is meant to catch, each with its own
+# documented rate. The realised counts are written to _manifest.json, so a
+# test can assert both that the defect was caught and how many there should be.
+ORPHAN_CUSTOMER_ID = 10**7  # a customer_id that exists nowhere in customers
+
+
+@dataclass(frozen=True)
+class DefectRates:
+    replayed_orders: float = 0.004      # share of orders landed a second time, later ingest
+    negative_quantities: float = 0.004  # share of order lines with quantity < 0
+    tier_drift: float = 0.012           # share of customers with 'gold ' / 'GOLD' drift
+    missing_email: float = 0.0007       # share of customers with no email (0.07%)
+    orphan_orders: float = 0.0001       # share of orders with an unknown customer (min 3)
+    orphan_events: float = 0.004        # share of events with an unknown customer
+    fx_weekend_gaps: float = 1.0        # share of weekend dates missing from the FX feed
+
+
+DEFECTS = DefectRates()
+
+
 class PulseDataGenerator:
     def __init__(
         self,
@@ -172,7 +197,7 @@ class PulseDataGenerator:
         n_campaigns: int,
         start: date,
         end: date,
-        dirty_rate: float = 0.004,
+        defects: DefectRates | None = None,
     ) -> None:
         self.rng = np.random.default_rng(seed)
         self.seed = seed
@@ -183,7 +208,7 @@ class PulseDataGenerator:
         self.n_campaigns = n_campaigns
         self.start = pd.Timestamp(start)
         self.end = pd.Timestamp(end)
-        self.dirty_rate = dirty_rate
+        self.defects = defects or DEFECTS
         self.days = pd.date_range(self.start, self.end, freq="D")
         self.n_days = len(self.days)
         self.tables: dict[str, pd.DataFrame] = {}
@@ -881,48 +906,112 @@ class PulseDataGenerator:
         self.tables["customer_events"] = frame
         return frame
 
+    # ------------------------------------------------------------------ fx
+    def build_fx_rates(self) -> pd.DataFrame:
+        """Complete daily USD rates for each quote currency across the window.
+
+        The rates are the same deterministic curve the pipeline's fallback uses.
+        Weekend gaps are applied during injection, because a business-day feed
+        is the source of the gap.
+        """
+        wobble = np.sin(np.arange(self.n_days) / 14.3)
+        frames = [
+            pd.DataFrame({
+                "rate_date": self.days,
+                "base_currency": "USD",
+                "quote_currency": currency,
+                "rate": np.round(FALLBACK_ANCHORS[currency] * (1.0 + 0.02 * wobble), 6),
+            })
+            for currency in QUOTE_CURRENCIES
+        ]
+        frame = pd.concat(frames, ignore_index=True)
+        self.tables["fx_rates"] = frame
+        return frame
+
     # ------------------------------------------------------------------ dirt
+    def _count(self, total: int, rate: float, floor: int = 1) -> int:
+        """Rows a rate selects: rate x total, at least ``floor`` when the defect
+        is switched on, and never more than the table holds."""
+        if rate <= 0 or total == 0:
+            return 0
+        return min(total, max(floor, int(round(total * rate))))
+
     def inject_data_quality_issues(self) -> dict[str, int]:
         """Introduce a small, deterministic amount of realistic dirt.
 
-        The bronze -> silver step cleans these and etl/quality reports them, so
-        the platform demonstrates a genuine data-quality story rather than
-        pretending source systems are perfect.
+        Each defect is driven by a rate in ``DefectRates``. The realised counts
+        are returned, so the quality layer's catches can be checked against the
+        exact number of defects seeded.
         """
         rng = self.rng
+        rates = self.defects
         stats: dict[str, int] = {}
 
+        # Customers with no email address.
         customers = self.tables["customers"]
-        n_null_email = max(1, int(len(customers) * self.dirty_rate * 2))
-        idx = rng.choice(len(customers), n_null_email, replace=False)
+        n = self._count(len(customers), rates.missing_email)
+        idx = rng.choice(len(customers), n, replace=False)
         customers.loc[customers.index[idx], "email"] = None
-        stats["customers_missing_email"] = n_null_email
+        stats["customers_missing_email"] = n
 
-        # whitespace + case noise in a categorical column
-        n_messy = max(1, int(len(customers) * self.dirty_rate * 3))
-        idx = rng.choice(len(customers), n_messy, replace=False)
-        customers.loc[customers.index[idx], "loyalty_tier"] = (
-            customers.loc[customers.index[idx], "loyalty_tier"].str.upper() + "  "
-        )
-        stats["customers_messy_tier"] = n_messy
+        # Loyalty tier drift: 'gold ' (lower case, trailing space) or 'GOLD'
+        # where the source holds 'Gold'.
+        n = self._count(len(customers), rates.tier_drift)
+        idx = rng.choice(len(customers), n, replace=False)
+        rows = customers.index[idx]
+        # Alternate the two spellings so both always appear once two rows drift.
+        lower_case = np.arange(n) % 2 == 0
+        drifted = [
+            (tier.lower() + " ") if use_lower else tier.upper()
+            for tier, use_lower in zip(customers.loc[rows, "loyalty_tier"], lower_case)
+        ]
+        customers.loc[rows, "loyalty_tier"] = drifted
+        stats["customers_messy_tier"] = n
 
+        # Negative quantities on a small share of order lines.
         items = self.tables["order_items"]
-        n_neg = max(1, int(len(items) * self.dirty_rate))
-        idx = rng.choice(len(items), n_neg, replace=False)
+        n = self._count(len(items), rates.negative_quantities)
+        idx = rng.choice(len(items), n, replace=False)
         items.loc[items.index[idx], "quantity"] = -items.loc[items.index[idx], "quantity"]
-        stats["order_items_negative_quantity"] = n_neg
+        stats["order_items_negative_quantity"] = n
 
+        # Orders for a customer who does not exist. Injected before the replays,
+        # so a replayed copy is the same orphaned order.
         orders = self.tables["orders"]
-        n_dupe = max(1, int(len(orders) * self.dirty_rate))
-        dupes = orders.sample(n=n_dupe, random_state=self.seed).copy()
-        self.tables["orders"] = pd.concat([orders, dupes], ignore_index=True)
-        stats["orders_duplicate_rows"] = n_dupe
+        n = self._count(len(orders), rates.orphan_orders, floor=3)
+        idx = rng.choice(len(orders), n, replace=False)
+        orders.loc[orders.index[idx], "customer_id"] = ORPHAN_CUSTOMER_ID
+        stats["orders_orphan_customer"] = n
 
+        # Replayed orders: the same order_id lands again with a later ingest time.
+        # Every order gets an ingested_at; a replay is ingested days after the first.
+        orders["ingested_at"] = pd.to_datetime(orders["order_ts"]) + pd.to_timedelta(
+            rng.uniform(1, 6, len(orders)), unit="h"
+        )
+        n = self._count(len(orders), rates.replayed_orders)
+        replays = orders.sample(n=n, random_state=self.seed).copy()
+        replays["ingested_at"] = replays["ingested_at"] + pd.to_timedelta(
+            rng.uniform(1, 14, len(replays)), unit="D"
+        )
+        self.tables["orders"] = pd.concat([orders, replays], ignore_index=True)
+        stats["orders_duplicate_rows"] = n
+
+        # Customer events for a customer who does not exist (silver nulls these).
         events = self.tables["customer_events"]
-        n_orphan = max(1, int(len(events) * self.dirty_rate))
-        idx = rng.choice(len(events), n_orphan, replace=False)
-        events.loc[events.index[idx], "customer_id"] = 10**7  # referential orphan
-        stats["events_orphan_customer"] = n_orphan
+        n = self._count(len(events), rates.orphan_events)
+        idx = rng.choice(len(events), n, replace=False)
+        events.loc[events.index[idx], "customer_id"] = ORPHAN_CUSTOMER_ID
+        stats["events_orphan_customer"] = n
+
+        # FX gaps: weekend dates missing from the rate feed, as on a business-day feed.
+        fx = self.tables["fx_rates"]
+        weekend = fx["rate_date"].dt.dayofweek >= 5
+        weekend_dates = list(fx.loc[weekend, "rate_date"].drop_duplicates())
+        gap_mask = rng.random(len(weekend_dates)) < rates.fx_weekend_gaps
+        gapped = [day for day, gap in zip(weekend_dates, gap_mask) if gap]
+        drop = weekend & fx["rate_date"].isin(gapped)
+        stats["fx_weekend_rows_missing"] = int(drop.sum())
+        self.tables["fx_rates"] = fx.loc[~drop].reset_index(drop=True)
 
         return stats
 
@@ -952,6 +1041,7 @@ class PulseDataGenerator:
             self.build_products()
             self.build_customers()
             self.build_campaigns()
+            self.build_fx_rates()
         with timed(log, "orders and items"):
             self.build_orders()
             self.build_order_items()
@@ -978,7 +1068,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--events", type=int, default=GENERATOR.events)
     parser.add_argument("--campaigns", type=int, default=GENERATOR.campaigns)
     parser.add_argument("--end-date", default=GENERATOR.end_date.isoformat())
-    parser.add_argument("--dirty-rate", type=float, default=0.004)
+    parser.add_argument("--replay-rate", type=float, default=DEFECTS.replayed_orders,
+                        help="share of orders replayed with a later ingest time")
+    parser.add_argument("--negative-qty-rate", type=float, default=DEFECTS.negative_quantities)
+    parser.add_argument("--tier-drift-rate", type=float, default=DEFECTS.tier_drift)
+    parser.add_argument("--missing-email-rate", type=float, default=DEFECTS.missing_email)
+    parser.add_argument("--orphan-order-rate", type=float, default=DEFECTS.orphan_orders)
+    parser.add_argument("--orphan-event-rate", type=float, default=DEFECTS.orphan_events)
+    parser.add_argument("--fx-weekend-gap-rate", type=float, default=DEFECTS.fx_weekend_gaps)
     parser.add_argument("--output", default=str(PATHS.raw))
     args = parser.parse_args(argv)
     if args.preset:
@@ -1003,7 +1100,15 @@ def main(argv: list[str] | None = None) -> int:
         n_campaigns=args.campaigns,
         start=start,
         end=end,
-        dirty_rate=args.dirty_rate,
+        defects=DefectRates(
+            replayed_orders=args.replay_rate,
+            negative_quantities=args.negative_qty_rate,
+            tier_drift=args.tier_drift_rate,
+            missing_email=args.missing_email_rate,
+            orphan_orders=args.orphan_order_rate,
+            orphan_events=args.orphan_event_rate,
+            fx_weekend_gaps=args.fx_weekend_gap_rate,
+        ),
     )
     counts = generator.run(Path(args.output))
 
@@ -1012,6 +1117,7 @@ def main(argv: list[str] | None = None) -> int:
         "seed": args.seed,
         "window": {"start": start.isoformat(), "end": end.isoformat()},
         "row_counts": counts,
+        "defect_rates": asdict(generator.defects),
         "injected_quality_issues": generator.dq_stats,
     }
     manifest_path = Path(args.output) / "_manifest.json"

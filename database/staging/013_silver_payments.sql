@@ -13,6 +13,7 @@ WITH deduped AS (
     SELECT b.*, ROW_NUMBER() OVER (PARTITION BY payment_id ORDER BY _loaded_at DESC) AS _rn
     FROM bronze.payments b
     WHERE payment_id IS NOT NULL AND order_id IS NOT NULL
+      AND order_id IN (SELECT order_id FROM silver.orders)
 ), ranked AS (
     SELECT
         payment_id,
