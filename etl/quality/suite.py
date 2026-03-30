@@ -45,6 +45,10 @@ def bronze_checks() -> list[Check]:
 
         not_null("bronze", "orders", "order_id"),
         not_null("bronze", "orders", "customer_id"),
+        # Orders from customers the source never had. Known and accepted: silver
+        # quarantines them into silver.orders_quarantined, so bronze only warns.
+        foreign_key("bronze", "orders", "customer_id", "bronze", "customers", "customer_id",
+                    severity="warning", threshold_pct=1.0),
         not_null("bronze", "orders", "order_ts"),
         not_null("bronze", "order_items", "order_id"),
         not_null("bronze", "customers", "customer_id"),
@@ -126,6 +130,7 @@ def silver_checks() -> list[Check]:
         ),
 
         # Referential integrity across the cleaned model.
+        # Orphan orders are quarantined in silver, so this must now be clean.
         foreign_key("silver", "orders", "customer_id", "silver", "customers", "customer_id"),
         foreign_key("silver", "orders", "store_id", "silver", "stores", "store_id"),
         foreign_key("silver", "order_items", "order_id", "silver", "orders", "order_id"),
