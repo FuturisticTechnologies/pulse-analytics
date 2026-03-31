@@ -155,6 +155,24 @@ def test_weekend_fx_dates_are_missing_from_the_feed(raw_dir):
     assert set(fx["quote_currency"]) == set(QUOTE_CURRENCIES)
 
 
+def test_every_seeded_defect_rate_is_documented(raw_dir, generator_module):
+    """Every defect has a recorded rate and a documented CLI flag (PULA-15)."""
+    fields = set(generator_module.DefectRates.__dataclass_fields__)
+    assert set(_manifest(raw_dir)["defect_rates"]) == fields
+    flags = {
+        "replayed_orders": "--replay-rate",
+        "negative_quantities": "--negative-qty-rate",
+        "tier_drift": "--tier-drift-rate",
+        "missing_email": "--missing-email-rate",
+        "orphan_orders": "--orphan-order-rate",
+        "orphan_events": "--orphan-event-rate",
+        "fx_weekend_gaps": "--fx-weekend-gap-rate",
+    }
+    assert set(flags) == fields
+    for flag in flags.values():
+        assert flag in generator_module.__doc__, f"{flag} is not documented"
+
+
 def test_inventory_is_simulated_against_real_demand(tables):
     """Stock must respond to sales, or the whole inventory layer is vacuous."""
     inventory = tables["inventory_snapshots"]

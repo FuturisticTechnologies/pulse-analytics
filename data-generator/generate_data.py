@@ -15,6 +15,17 @@ What "realistic" means here:
   * a small, controlled amount of dirty data so the data-quality layer and the
     bronze -> silver cleaning step have something real to do.
 
+Seeded data-quality defects (each rate is the default; override with its flag):
+  * replayed orders          0.4%    --replay-rate
+  * negative quantities      0.4%    --negative-qty-rate
+  * loyalty tier drift       1.2%    --tier-drift-rate  ('gold ' / 'GOLD' for 'Gold')
+  * customers with no email  0.07%   --missing-email-rate
+  * orders, unknown customer 0.01%   --orphan-order-rate (minimum 3 orders)
+  * events, unknown customer 0.4%    --orphan-event-rate
+  * FX weekend dates missing 100%    --fx-weekend-gap-rate
+The realised counts are written to _manifest.json under injected_quality_issues,
+and the rates used under defect_rates.
+
 Usage:
     python data-generator/generate_data.py --orders 60000
     python data-generator/generate_data.py --preset small     # fast CI dataset
