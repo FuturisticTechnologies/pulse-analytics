@@ -934,7 +934,7 @@ class PulseDataGenerator:
         is switched on, and never more than the table holds."""
         if rate <= 0 or total == 0:
             return 0
-        return min(total, max(floor, int(round(total * rate))))
+        return min(total, max(floor, round(total * rate)))
 
     def inject_data_quality_issues(self) -> dict[str, int]:
         """Introduce a small, deterministic amount of realistic dirt.
