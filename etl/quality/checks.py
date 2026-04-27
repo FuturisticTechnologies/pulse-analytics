@@ -92,7 +92,7 @@ class Check:
 # Check constructors - the vocabulary the suite is written in.
 # --------------------------------------------------------------------------- #
 def not_null(layer: str, table: str, column: str, *, severity: str = "error",
-             threshold_pct: float = 0.0) -> Check:
+             threshold_pct: float = 0.0, details: str = "") -> Check:
     return Check(
         name=f"{table}.{column} is not null",
         layer=layer, table=table, dimension="completeness",
@@ -101,7 +101,7 @@ def not_null(layer: str, table: str, column: str, *, severity: str = "error",
             f"SELECT COUNT(*) FILTER (WHERE {column} IS NULL) AS failed_rows, "
             f"COUNT(*) AS total_rows FROM {layer}.{table}"
         ),
-        details=f"Rows where {column} is missing.",
+        details=details or f"Rows where {column} is missing.",
     )
 
 
@@ -152,7 +152,8 @@ def expression_holds(name: str, layer: str, table: str, expression: str,
 
 def foreign_key(layer: str, table: str, column: str,
                 parent_layer: str, parent_table: str, parent_column: str,
-                *, severity: str = "error", threshold_pct: float = 0.0) -> Check:
+                *, severity: str = "error", threshold_pct: float = 0.0,
+                details: str = "") -> Check:
     return Check(
         name=f"{table}.{column} references {parent_table}",
         layer=layer, table=table, dimension="consistency",
@@ -165,7 +166,7 @@ def foreign_key(layer: str, table: str, column: str,
             f"LEFT JOIN {parent_layer}.{parent_table} p "
             f"       ON p.{parent_column} = c.{column}"
         ),
-        details=f"Orphan {column} values with no matching {parent_table}.",
+        details=details or f"Orphan {column} values with no matching {parent_table}.",
     )
 
 

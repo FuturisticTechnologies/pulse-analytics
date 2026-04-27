@@ -50,9 +50,14 @@ def bronze_checks() -> list[Check]:
         not_null("bronze", "customers", "customer_id"),
         not_null("bronze", "products", "product_id"),
 
-        # Known and accepted: the CRM allows an account without an email.
-        # Quantified at 2% so a real regression still trips it.
-        not_null("bronze", "customers", "email", severity="warning", threshold_pct=2.0),
+        # ACCEPTED REALITY (PULA-41, accepted by Geetha Nallamada): about 0.07% of
+        # customers, mostly acquired in-store before email capture was mandatory,
+        # have no email and never will. 1.0% is roughly 14x that rate: quiet for the
+        # known population, loud on a genuine regression.
+        not_null("bronze", "customers", "email", severity="warning", threshold_pct=1.0,
+                 details="Accepted reality: about 0.07% of customers have no email "
+                         "(in-store accounts from before email capture). Warns above 1.0%; "
+                         "see PULA-41."),
 
         # Known and accepted: the returns integration emits negative quantities.
         # Silver repairs them; bronze only has to notice.
@@ -75,6 +80,16 @@ def bronze_checks() -> list[Check]:
             details="Source system replays a small number of orders; de-duplicated in silver.",
         ),
 
+        # ACCEPTED REALITY (PULA-41, accepted by Geetha Nallamada): the historic event
+        # feed carries customer ids that never existed, about 0.4% of events. Silver
+        # nulls them, so silver stays at zero tolerance. 1.0% is roughly 2.5x the
+        # known rate.
+        foreign_key("bronze", "customer_events", "customer_id",
+                    "bronze", "customers", "customer_id",
+                    severity="warning", threshold_pct=1.0,
+                    details="Accepted reality: historic orphan customer ids in the event "
+                            "feed (about 0.4%). Silver nulls them; warns above 1.0%; "
+                            "see PULA-41."),
         expression_holds(
             "orders.total_amount is not negative", "bronze", "orders",
             "COALESCE(total_amount, 0) >= 0", dimension="validity",
