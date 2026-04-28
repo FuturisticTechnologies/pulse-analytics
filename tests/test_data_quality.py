@@ -103,6 +103,13 @@ def test_the_full_suite_passes_against_a_clean_build(db):
     )
 
 
+def test_every_non_zero_threshold_states_its_reason():
+    """A threshold without a stated reason becomes one nobody dares change (PULA-41)."""
+    for check in full_suite():
+        if check.threshold_pct > 0:
+            assert check.details.strip(), f"{check.name}: non-zero threshold has no reason"
+
+
 def test_the_suite_covers_every_quality_dimension():
     dimensions = {check.dimension for check in full_suite()}
     assert dimensions == set(dq.DIMENSIONS), (
