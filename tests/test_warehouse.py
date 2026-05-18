@@ -222,3 +222,17 @@ def test_flat_view_matches_the_fact_row_count(db):
     """The wide BI view must not fan out - a fan-out here doubles revenue in
     every Power BI visual built on it."""
     assert db.row_count("gold", "v_sales_flat") == db.row_count("gold", "fact_sales")
+
+
+def test_fact_orders_flags_every_non_completed_status_and_drops_nothing(db):
+    """Cancelled, returned and pending orders stay in the fact, flagged (PULA-48)."""
+    assert db.row_count("gold", "fact_orders") == db.row_count("silver", "orders")
+    pending = db.scalar("SELECT COUNT(*) FROM silver.orders WHERE LOWER(TRIM(status)) = 'pending'")
+    assert pending > 0, "the test data has no pending orders to check"
+    assert db.scalar("SELECT COUNT(*) FROM gold.fact_orders WHERE is_pending") == pending
+    for flag in ("is_cancelled", "is_returned"):
+        assert db.scalar(f"SELECT COUNT(*) FROM gold.fact_orders WHERE {flag}") > 0, flag
+
+
+def test_fact_orders_unresolved_dates_are_unknown_not_dropped(db):
+    assert db.scalar("SELECT COUNT(*) FROM gold.fact_orders WHERE order_date_key IS NULL") == 0
