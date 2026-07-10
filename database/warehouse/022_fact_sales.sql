@@ -14,7 +14,7 @@ CREATE TABLE gold.fact_sales AS
 SELECT
     oi.order_item_id                                    AS sales_key,
     o.order_id,
-    d.date_key                                          AS order_date_key,
+    COALESCE(d.date_key, -1)                            AS order_date_key,
     o.order_date,
     o.order_ts,
     COALESCE(c.customer_key, -1)                        AS customer_key,
@@ -41,7 +41,8 @@ SELECT
     o.is_campaign_attributed
 FROM silver.order_items oi
 JOIN silver.orders    o  ON o.order_id      = oi.order_id
-JOIN gold.dim_date    d  ON d.date_value    = o.order_date
+-- LEFT join: an unresolved date keeps the line on the -1 member, never drops it.
+LEFT JOIN gold.dim_date d ON d.date_value   = o.order_date
 LEFT JOIN gold.dim_customer c ON c.customer_id = o.customer_id
 LEFT JOIN gold.dim_product  p ON p.product_id  = oi.product_id
 LEFT JOIN gold.dim_store    s ON s.store_id    = o.store_id
@@ -58,7 +59,7 @@ DROP TABLE IF EXISTS gold.fact_orders;
 CREATE TABLE gold.fact_orders AS
 SELECT
     o.order_id                                          AS order_key,
-    d.date_key                                          AS order_date_key,
+    COALESCE(d.date_key, -1)                            AS order_date_key,
     o.order_date,
     o.order_ts,
     o.order_hour,
@@ -82,6 +83,7 @@ SELECT
     o.is_revenue,
     o.is_returned,
     o.is_cancelled,
+    o.is_pending,
     o.is_campaign_attributed,
     -- Sequence of this order in the customer's lifetime: 1 = acquisition.
     CAST(ROW_NUMBER() OVER (PARTITION BY o.customer_id ORDER BY o.order_ts) AS INTEGER)
@@ -93,7 +95,9 @@ SELECT
     CAST(o.order_date - LAG(o.order_date) OVER (PARTITION BY o.customer_id ORDER BY o.order_ts)
          AS INTEGER)                                    AS days_since_prev_order
 FROM silver.orders o
-JOIN gold.dim_date d ON d.date_value = o.order_date
+-- LEFT join on purpose: an order whose date does not resolve must stay in the
+-- fact (on the -1 member), not disappear and break the one-row-per-order rule.
+LEFT JOIN gold.dim_date d ON d.date_value = o.order_date
 LEFT JOIN gold.dim_customer c  ON c.customer_id = o.customer_id
 LEFT JOIN gold.dim_store    s  ON s.store_id    = o.store_id
 LEFT JOIN gold.dim_campaign cp ON cp.campaign_id = o.campaign_id;
