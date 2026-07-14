@@ -32,7 +32,7 @@
 
 | Table | Rows | Natural key | Notes |
 | --- | --- | --- | --- |
-| `dim_date` | 2 192 | `date_value` | 2022-01-01 → 2027-12-31. Generated in SQL so the warehouse rebuilds from the database alone. Carries `is_peak_season`, `is_black_friday_window`. |
+| `dim_date` | 2 193 (2 192 + the `-1` Unknown member) | `date_value` | 2022-01-01 → 2027-12-31. Generated in SQL so the warehouse rebuilds from the database alone. Carries `is_peak_season`, `is_black_friday_window`. Facts whose date does not resolve point at `-1`. |
 | `dim_customer` | customers + 1 | `customer_id` | Type 1. Demographics, acquisition channel, loyalty tier. |
 | `dim_customer_history` | one per version | `customer_id` + `valid_from` | **Type 2**, for "revenue by the tier held at purchase time". |
 | `dim_product` | products + 1 | `product_id` | Category hierarchy, unit economics, price band. |
@@ -91,7 +91,7 @@ Prevention, at three levels:
 ### Why flags instead of filters
 
 Cancelled and returned orders stay in the facts, flagged `is_revenue`,
-`is_cancelled`, `is_returned`. Revenue excludes them by flag, never by deletion.
+`is_cancelled`, `is_returned`, `is_pending`. Revenue excludes them by flag, never by deletion.
 
 Deleting them would make the revenue query simpler and make operations blind:
 cancellation rate, return rate and the reasons behind them all need those rows.
