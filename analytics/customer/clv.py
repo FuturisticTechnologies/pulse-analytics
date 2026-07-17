@@ -47,7 +47,7 @@ def monthly_retention_rate() -> float:
 
     frame = get_database().query(
         "SELECT retention_rate_pct FROM gold.mart_churn_monthly "
-        "WHERE retention_rate_pct IS NOT NULL"
+        "WHERE segment = 'All' AND retention_rate_pct IS NOT NULL"
     )
     if frame.empty:
         return 0.5
