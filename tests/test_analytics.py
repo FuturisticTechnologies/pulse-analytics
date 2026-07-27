@@ -372,3 +372,11 @@ def test_category_demand_forecast_covers_every_category(db):
     frame = forecast.forecast_category_demand(horizon_weeks=4)
     assert set(frame["category"]) == set(datasets.sales_lines()["category"].unique())
     assert (frame["forecast_units"] >= 0).all()
+
+
+def test_cohort_shape_never_falls(db):
+    """Cumulative LTV cannot fall, so the median shape cannot either (PULA-78)."""
+    from analytics.common import datasets
+    shape = clv.cohort_shape(datasets.cohorts())
+    assert not shape.empty
+    assert (shape["avg_cumulative_ltv"].diff().dropna() >= 0).all()

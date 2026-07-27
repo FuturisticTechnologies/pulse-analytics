@@ -241,3 +241,11 @@ def test_dax_never_divides_by_a_column_or_measure_with_a_slash():
         f"these DAX expressions divide by a reference with `/` instead of "
         f"DIVIDE(): {offenders}"
     )
+
+
+def test_customers_page_draws_projection_dotted_and_states_churn_definition():
+    """PULA-78: realised vs projected must look different, and churn must be defined on the page."""
+    page = next(p for p in PAGES if p.name == "2_Customers.py")
+    source = page.read_text(encoding="utf-8")
+    assert 'dash="dot"' in source, "projection is not drawn dotted"
+    assert "Retention = 100% minus churn" in source, "churn definition missing from the page"
