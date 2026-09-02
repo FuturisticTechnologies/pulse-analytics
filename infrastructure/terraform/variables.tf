@@ -203,3 +203,9 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "alert_owner" {
+  description = "Named person or rota accountable for pipeline and API alerts. Required whenever alert_email is set."
+  type        = string
+  default     = ""
+}
