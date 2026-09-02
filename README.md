@@ -339,3 +339,5 @@ credible than one that knows its edges:
 - **The incrementality number is a proxy.** It cannot separate a campaign from a
   seasonal upswing. A real answer needs a geo holdout, which the source data does
   not support — and the dashboard says so.
+
+
