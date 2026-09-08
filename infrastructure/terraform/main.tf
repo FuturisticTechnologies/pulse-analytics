@@ -511,11 +511,18 @@ resource "azurerm_monitor_action_group" "main" {
   name                = "ag-${local.suffix}"
   resource_group_name = azurerm_resource_group.main.name
   short_name          = "pulse"
-  tags                = local.tags
+  tags                = merge(local.tags, { alert_owner = var.alert_owner })
 
   email_receiver {
     name          = "data-team"
     email_address = var.alert_email
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.alert_owner != ""
+      error_message = "alert_owner must name a person or rota before alerts are routed."
+    }
   }
 }
 
