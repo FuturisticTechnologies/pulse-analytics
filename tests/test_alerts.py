@@ -1,0 +1,38 @@
+import json
+
+import pandas as pd
+
+from etl.alerts import build_alert
+from etl.quality.checks import QualityReport
+
+COLUMNS = ["status", "severity", "table_name", "check_name"]
+
+
+def _report(rows):
+    return QualityReport(run_id="r1", results=pd.DataFrame(rows, columns=COLUMNS))
+
+
+def test_clean_run_raises_no_alert():
+    report = _report([("pass", "error", "gold", "revenue_not_negative")])
+    assert build_alert("r1", aborted=False, report=report) is None
+
+
+def test_error_failure_is_listed_and_warning_is_not():
+    report = _report([
+        ("fail", "error", "silver", "orders_unique"),
+        ("fail", "warning", "bronze", "customers_email_not_null"),
+    ])
+    alert = build_alert("r1", aborted=False, report=report)
+    assert alert.failed_checks == ("silver.orders_unique",)
+
+
+def test_abort_alerts_even_without_a_report():
+    alert = build_alert("r1", aborted=True, report=None)
+    assert alert.reason == "pipeline aborted"
+    assert alert.failed_checks == ()
+
+
+def test_line_is_parseable_json():
+    alert = build_alert("r1", aborted=True, report=None)
+    assert alert.line().startswith("ALERT ")
+    assert json.loads(alert.line()[len("ALERT "):])["run_id"] == "r1"
