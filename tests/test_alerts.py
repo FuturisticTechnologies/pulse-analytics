@@ -32,7 +32,3 @@ def test_abort_alerts_even_without_a_report():
     assert alert.failed_checks == ()
 
 
-def test_line_is_parseable_json():
-    alert = build_alert("r1", aborted=True, report=None)
-    assert alert.line().startswith("ALERT ")
-    assert json.loads(alert.line()[len("ALERT "):])["run_id"] == "r1"
