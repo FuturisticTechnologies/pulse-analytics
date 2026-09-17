@@ -27,6 +27,7 @@ from etl.quality import checks as dq
 from etl.quality.suite import SUITES
 from etl.run_context import RunContext
 from etl.transform import build_layers
+from etl.alerts import Alert
 
 log = get_logger("etl.pipeline")
 
@@ -36,6 +37,10 @@ STAGES = ["init", "bronze", "silver", "warehouse", "marts", "quality"]
 def _rows(counts: dict[str, int]) -> int:
     return sum(int(v) for v in counts.values())
 
+def _emit(alert: Alert | None) -> None:
+    if alert is not None:
+        print(alert.line())
+        log.error("%s (run %s)", alert.reason, alert.run_id)
 
 def run_pipeline(
     stages: list[str],
