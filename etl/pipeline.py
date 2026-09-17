@@ -27,7 +27,7 @@ from etl.quality import checks as dq
 from etl.quality.suite import SUITES
 from etl.run_context import RunContext
 from etl.transform import build_layers
-from etl.alerts import Alert
+from etl.alerts import Alert, build_alert
 
 log = get_logger("etl.pipeline")
 
@@ -102,6 +102,7 @@ def run_pipeline(
     except Exception:
         ctx.print_summary()
         log.error("pipeline aborted - see ops.pipeline_runs for run %s", ctx.run_id)
+        _emit(build_alert(ctx.run_id, aborted=True, report=quality_report))
         return 1
 
     ctx.print_summary()
@@ -121,6 +122,7 @@ def run_pipeline(
 
         if fail_on_error and not quality_report.errors.empty:
             log.error("%d data-quality ERROR checks failed", len(quality_report.errors))
+            _emit(build_alert(ctx.run_id, aborted=False, report=quality_report))
             return 2
 
     print("\nDone. Next: streamlit run dashboards/streamlit/app.py\n")
