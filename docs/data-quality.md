@@ -194,7 +194,9 @@ not yet understand the check.
 - **No profiling or drift detection.** Distribution shift, cardinality change
   and schema drift are all worth catching. The `ops.data_quality_results`
   history is the right place to build them from, and they are not built.
-- **No alerting.** Results are recorded and surfaced. Routing an error to a
-  pager needs the Terraform action group wired to a real rota.
+- **No alerting delivery.** A run that aborts or fails an ERROR-severity check
+    writes one `ALERT` line (see `etl/alerts.py`). Nothing sends it. Routing it to
+    a pager needs the Terraform action group wired to a named rota, which is
+    blocked on an organisational decision (PULA-120).
 - **No quarantine.** Failing rows are counted, not diverted to a quarantine
   table for reprocessing. At this data volume, fixing forward is cheaper.
