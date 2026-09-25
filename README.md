@@ -332,8 +332,10 @@ credible than one that knows its edges:
   dataset. `ops.load_watermarks` exists for when that stops being true.
 - **No real SCD Type 2.** `dim_customer_history` has the Type 2 shape and one
   version per customer, because the source ships no change history.
-- **No alerting.** Terraform creates the action group; nothing routes to it,
-  because routing to a rota that does not exist is worse than not alerting.
+- **No alerting delivery.** A failed run writes an `ALERT` line that nothing
+  forwards yet. Terraform creates the action group, but routing to it waits on
+  a named rota (PULA-120), because routing to a rota that does not exist is
+  worse than not alerting.
 - **No `.pbix` in git.** A binary that cannot be diffed or merged does not belong
   in version control. The model is here as text instead.
 - **The incrementality number is a proxy.** It cannot separate a campaign from a
