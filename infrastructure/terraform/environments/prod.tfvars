@@ -32,6 +32,8 @@ enable_container_apps = true
 enable_databricks     = true
 
 alert_email = "data-alerts@example.com"
+# The named rota that owns these alerts (PULA-120). Apply fails until this is set.
+alert_owner = ""
 
 tags = {
   auto_shutdown = "false"
