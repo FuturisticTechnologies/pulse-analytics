@@ -202,6 +202,11 @@ variable "alert_email" {
   description = "Where pipeline and API alerts go. Empty disables alerting."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.alert_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alert_email))
+    error_message = "alert_email must be an email address or empty."
+  }
 }
 
 variable "alert_owner" {
