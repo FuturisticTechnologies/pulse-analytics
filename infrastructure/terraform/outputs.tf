@@ -151,3 +151,8 @@ output "environment_variables" {
     PULSE_LAKE_ACCOUNT   = module.storage.storage_account_name
   }
 }
+
+output "alert_action_group_id" {
+  description = "Action group that alerts route to. Null while alerting is disabled."
+  value       = try(azurerm_monitor_action_group.main[0].id, null)
+}
