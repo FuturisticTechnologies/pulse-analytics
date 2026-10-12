@@ -36,3 +36,9 @@ def test_line_is_parseable_json():
     alert = build_alert("r1", aborted=True, report=None)
     assert alert.line().startswith("ALERT ")
     assert json.loads(alert.line()[len("ALERT "):])["run_id"] == "r1"
+
+def test_owner_is_read_from_environment(monkeypatch):
+    monkeypatch.setenv("PULSE_ALERT_OWNER", "data-platform-rota")
+    alert = build_alert("r1", aborted=True, report=None)
+    assert alert.owner == "data-platform-rota"
+    assert json.loads(alert.line()[len("ALERT "):])["owner"] == "data-platform-rota"
