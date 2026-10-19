@@ -36,6 +36,11 @@ class Alert:
         }
         return "ALERT " + json.dumps(payload, sort_keys=True)
 
+    def subject(self) -> str:
+     """One line a person can read in a pager or email subject."""
+        owner = self.owner or "UNOWNED"
+        return f"[PulseAnalytics] run {self.run_id}: {self.reason} (owner: {owner})"
+
 
 def build_alert(run_id: str, aborted: bool, report: QualityReport | None) -> Alert | None:
     """Return an Alert when the run needs a human, otherwise None.
