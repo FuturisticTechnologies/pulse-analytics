@@ -59,3 +59,9 @@ def test_subject_flags_an_unowned_alert(monkeypatch):
     monkeypatch.delenv("PULSE_ALERT_OWNER", raising=False)
     alert = build_alert("r1", aborted=True, report=None)
     assert "(owner: UNOWNED)" in alert.subject()
+
+def test_abort_with_error_failures_still_lists_them():
+    report = _report([("fail", "error", "gold", "fct_sales_grain")])
+    alert = build_alert("r1", aborted=True, report=report)
+    assert alert.reason == "pipeline aborted"
+    assert alert.failed_checks == ("gold.fct_sales_grain",)
