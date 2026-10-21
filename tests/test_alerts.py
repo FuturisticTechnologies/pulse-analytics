@@ -47,3 +47,15 @@ def test_owner_is_empty_when_unset(monkeypatch):
     monkeypatch.delenv("PULSE_ALERT_OWNER", raising=False)
     alert = build_alert("r1", aborted=True, report=None)
     assert alert.owner == ""
+
+def test_subject_names_run_reason_and_owner(monkeypatch):
+    monkeypatch.setenv("PULSE_ALERT_OWNER", "data-platform-rota")
+    alert = build_alert("r1", aborted=True, report=None)
+    assert alert.subject() == (
+        "[PulseAnalytics] run r1: pipeline aborted (owner: data-platform-rota)"
+    )
+
+def test_subject_flags_an_unowned_alert(monkeypatch):
+    monkeypatch.delenv("PULSE_ALERT_OWNER", raising=False)
+    alert = build_alert("r1", aborted=True, report=None)
+    assert "(owner: UNOWNED)" in alert.subject()
