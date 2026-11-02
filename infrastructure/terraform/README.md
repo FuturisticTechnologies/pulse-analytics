@@ -177,3 +177,10 @@ do not (*Destroy environment* workflow, about fifteen minutes to rebuild).
   Unity Catalog; wiring the catalogue itself is separate work.
 - **A scheduled pipeline job.** The workspace is provisioned; scheduling the
   nightly warehouse build on it is noted in the roadmap under orchestration.
+
+## Alerting
+
+- `alert_email`: where alerts go. Empty disables alerting. Otherwise it must be an email address.
+- `alert_owner`: the named rota accountable for alerts. Required when `alert_email` is set; the action group precondition enforces this.
+- The pipeline prints `ALERT` lines. The scheduler forwards them and reads the owner from `PULSE_ALERT_OWNER`, which should match `alert_owner`.
+- Decision and response expectations: `docs/alert-rota-decision.md` (PULA-120).
