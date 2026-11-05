@@ -27,3 +27,5 @@ WARNING-severity checks never page anyone. They stay on the dashboard.
 
 - Date: ______
 - Decided by: ______
+
+docs/alert-rota-decision.md
