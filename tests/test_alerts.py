@@ -70,3 +70,7 @@ def test_owner_whitespace_is_trimmed(monkeypatch):
     monkeypatch.setenv("PULSE_ALERT_OWNER", "  data-platform-rota \n")
     alert = build_alert("r1", aborted=True, report=None)
     assert alert.owner == "data-platform-rota"
+
+def test_empty_quality_run_raises_no_alert():
+    report = _report([])
+    assert build_alert("r1", aborted=False, report=report) is None
