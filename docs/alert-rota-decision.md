@@ -28,4 +28,9 @@ WARNING-severity checks never page anyone. They stay on the dashboard.
 - Date: ______
 - Decided by: ______
 
-docs/alert-rota-decision.md
+## Escalation
+
+If the owner does not acknowledge within the response expectation above, the
+alert goes to: ____________________ (second line).
+
+Record any change to this section here, not in chat.
