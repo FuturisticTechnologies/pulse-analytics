@@ -65,3 +65,8 @@ def test_abort_with_error_failures_still_lists_them():
     alert = build_alert("r1", aborted=True, report=report)
     assert alert.reason == "pipeline aborted"
     assert alert.failed_checks == ("gold.fct_sales_grain",)
+
+def test_owner_whitespace_is_trimmed(monkeypatch):
+    monkeypatch.setenv("PULSE_ALERT_OWNER", "  data-platform-rota \n")
+    alert = build_alert("r1", aborted=True, report=None)
+    assert alert.owner == "data-platform-rota"
