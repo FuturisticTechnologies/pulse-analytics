@@ -34,3 +34,10 @@ If the owner does not acknowledge within the response expectation above, the
 alert goes to: ____________________ (second line).
 
 Record any change to this section here, not in chat.
+
+## Review
+
+Review this decision every six months, or sooner if the rota changes.
+
+- Next review due: ______
+- Last reviewed by: ______
