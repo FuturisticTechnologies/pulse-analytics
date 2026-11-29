@@ -175,24 +175,47 @@ with tab_cohorts:
 
     def ltv_curves() -> go.Figure:
         recent = sorted(cohorts["cohort_month"].unique())[-6:]
+        shape = clv.cohort_shape(cohorts).set_index("months_since")["ltv_index"]
         figure = go.Figure()
         for index, month in enumerate(recent):
             group = cohorts[cohorts["cohort_month"] == month].sort_values("months_since")
+            colour = theme.series_colour(index)
+            label = pd.Timestamp(month).strftime("%b %Y")
+            # Realised: solid, observed months only.
             figure.add_trace(go.Scatter(
                 x=group["months_since"], y=group["cumulative_ltv"],
-                name=pd.Timestamp(month).strftime("%b %Y"),
-                mode="lines+markers",
-                line=dict(color=theme.series_colour(index), width=2),
+                name=label, mode="lines+markers",
+                line=dict(color=colour, width=2),
                 marker=dict(size=8),
-                hovertemplate="M%{x}<br>%{y:$,.0f}<extra>"
-                              + pd.Timestamp(month).strftime("%b %Y") + "</extra>",
+                hovertemplate="M%{x}<br>%{y:$,.0f}<extra>" + label + "</extra>",
             ))
+            # Projected: dotted, months not yet observed, along the median shape.
+            observed = int(group["months_since"].max())
+            last_value = float(group.loc[group["months_since"].idxmax(), "cumulative_ltv"])
+            base = float(shape.get(observed, 0.0))
+            ahead = [m for m in shape.index if observed < m <= 12] if base > 0 else []
+            if ahead:
+                figure.add_trace(go.Scatter(
+                    x=[observed] + ahead,
+                    y=[last_value] + [last_value * shape[m] / base for m in ahead],
+                    name=label + " (projected)", mode="lines", showlegend=False,
+                    line=dict(color=colour, width=2, dash="dot"),
+                    hovertemplate="M%{x} projected<br>%{y:$,.0f}<extra>" + label + "</extra>",
+                ))
         figure.update_xaxes(title="Months since first order")
         return theme.apply(figure, "Cumulative LTV curve, last six cohorts",
                            height=380, y_prefix="$")
 
     left, right = st.columns([3, 2])
     left.plotly_chart(ltv_curves(), width="stretch")
+    left.markdown(
+        theme.note(
+            "Solid lines are <b>realised</b> value. Dotted lines are a <b>projection</b>: "
+            "each cohort carried forward along the median curve of cohorts old enough "
+            "to have reached those months. A projection, not an observation."
+        ),
+        unsafe_allow_html=True,
+    )
     right.dataframe(
         data.retention_summary()[[
             "cohort_month", "cohort_customers", "m1_retention_pct",
@@ -202,6 +225,16 @@ with tab_cohorts:
     )
 
     st.subheader("Monthly churn and retention")
+    st.markdown(
+        theme.note(
+            "<b>Churned</b> = ordered last month, did not order this month. "
+            "<b>Churn rate</b> = churned &divide; customers active last month. "
+            "Retention = 100% minus churn. A customer who returns is counted as active "
+            "again, not netted out. Non-contractual: no cancellation exists, so churn "
+            "is a judgement about purchasing, not an observed event."
+        ),
+        unsafe_allow_html=True,
+    )
     churn_monthly = data.churn_monthly()
     figure = go.Figure()
     figure.add_trace(go.Scatter(

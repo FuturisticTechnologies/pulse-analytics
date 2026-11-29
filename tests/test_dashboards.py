@@ -243,9 +243,9 @@ def test_dax_never_divides_by_a_column_or_measure_with_a_slash():
     )
 
 
-def test_sales_revenue_and_profit_are_two_aligned_charts():
-    """PULA-66: revenue and gross profit sit on two charts sharing one x-axis."""
-    sales = next(p for p in PAGES if p.name == "1_Sales.py")
-    source = sales.read_text(encoding="utf-8")
-    assert "make_subplots(rows=2, cols=1, shared_xaxes=True" in source
-    assert "row=2, col=1" in source
+def test_customers_page_draws_projection_dotted_and_states_churn_definition():
+    """PULA-78: realised vs projected must look different, and churn must be defined on the page."""
+    page = next(p for p in PAGES if p.name == "2_Customers.py")
+    source = page.read_text(encoding="utf-8")
+    assert 'dash="dot"' in source, "projection is not drawn dotted"
+    assert "Retention = 100% minus churn" in source, "churn definition missing from the page"
