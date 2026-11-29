@@ -10,6 +10,7 @@ Two levels here:
 """
 from __future__ import annotations
 
+import json
 import uuid
 
 import pandas as pd
@@ -55,6 +56,19 @@ def test_foreign_key_check_finds_orphans(db):
     clean = dq.foreign_key("silver", "orders", "customer_id",
                            "silver", "customers", "customer_id")
     assert clean.run(db)["failed_rows"] == 0
+
+
+def test_orphan_orders_are_quarantined_not_loaded(db, raw_dir):
+    manifest = json.loads((raw_dir / "_manifest.json").read_text(encoding="utf-8"))
+    expected = manifest["injected_quality_issues"]["orders_orphan_customer"]
+    # Bronze must catch them, so the defect is visible rather than silently fixed.
+    caught = dq.foreign_key("bronze", "orders", "customer_id",
+                            "bronze", "customers", "customer_id").run(db)
+    assert caught["failed_rows"] > 0, "bronze did not catch the orphan orders"
+    assert db.scalar("SELECT COUNT(*) FROM silver.orders_quarantined") == expected
+    assert db.scalar("SELECT COUNT(*) FROM silver.orders o "
+                     "LEFT JOIN silver.customers c ON c.customer_id = o.customer_id "
+                     "WHERE c.customer_id IS NULL") == 0
 
 
 def test_reconciliation_check_compares_two_computations(db):
