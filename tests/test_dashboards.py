@@ -241,3 +241,11 @@ def test_dax_never_divides_by_a_column_or_measure_with_a_slash():
         f"these DAX expressions divide by a reference with `/` instead of "
         f"DIVIDE(): {offenders}"
     )
+
+
+def test_sales_revenue_and_profit_are_two_aligned_charts():
+    """PULA-66: revenue and gross profit sit on two charts sharing one x-axis."""
+    sales = next(p for p in PAGES if p.name == "1_Sales.py")
+    source = sales.read_text(encoding="utf-8")
+    assert "make_subplots(rows=2, cols=1, shared_xaxes=True" in source
+    assert "row=2, col=1" in source
