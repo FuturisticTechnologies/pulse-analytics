@@ -47,4 +47,25 @@ SELECT
          THEN TRUE ELSE FALSE END                                 AS is_holiday_window,
     CASE WHEN CAST(EXTRACT(MONTH FROM d) AS INTEGER) IN (11, 12)
          THEN TRUE ELSE FALSE END                                 AS is_peak_season
-FROM days;
+FROM days
+-- Unknown member: facts whose date does not resolve point here (-1), so they
+-- are counted rather than dropped. Matches the -1 convention in every dimension.
+UNION ALL
+SELECT
+    -1                                  AS date_key,
+    CAST(NULL AS DATE)                  AS date_value,
+    CAST(NULL AS INTEGER)               AS year_number,
+    CAST(NULL AS INTEGER)               AS quarter_number,
+    CAST('Unknown' AS VARCHAR)          AS quarter_label,
+    CAST(NULL AS INTEGER)               AS month_number,
+    CAST('Unk' AS VARCHAR)              AS month_short,
+    CAST(NULL AS DATE)                  AS month_start,
+    CAST(NULL AS DATE)                  AS week_start,
+    CAST(NULL AS INTEGER)               AS iso_week,
+    CAST(NULL AS INTEGER)               AS day_of_week,
+    CAST('Unk' AS VARCHAR)              AS day_short,
+    CAST(NULL AS INTEGER)               AS day_of_year,
+    FALSE                               AS is_weekend,
+    FALSE                               AS is_black_friday_window,
+    FALSE                               AS is_holiday_window,
+    FALSE                               AS is_peak_season;

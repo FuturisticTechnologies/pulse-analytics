@@ -14,7 +14,7 @@ CREATE TABLE gold.fact_sales AS
 SELECT
     oi.order_item_id                                    AS sales_key,
     o.order_id,
-    d.date_key                                          AS order_date_key,
+    COALESCE(d.date_key, -1)                            AS order_date_key,
     o.order_date,
     o.order_ts,
     COALESCE(c.customer_key, -1)                        AS customer_key,
@@ -41,7 +41,8 @@ SELECT
     o.is_campaign_attributed
 FROM silver.order_items oi
 JOIN silver.orders    o  ON o.order_id      = oi.order_id
-JOIN gold.dim_date    d  ON d.date_value    = o.order_date
+-- LEFT join: an unresolved date keeps the line on the -1 member, never drops it.
+LEFT JOIN gold.dim_date d ON d.date_value   = o.order_date
 LEFT JOIN gold.dim_customer c ON c.customer_id = o.customer_id
 LEFT JOIN gold.dim_product  p ON p.product_id  = oi.product_id
 LEFT JOIN gold.dim_store    s ON s.store_id    = o.store_id
@@ -68,6 +69,7 @@ SELECT
     COALESCE(cp.campaign_key, -1)                       AS campaign_key,
     o.channel                                           AS order_channel,
     o.status                                            AS order_status,
+    o.status_reason                                     AS order_status_reason,
     o.currency,
     o.line_count,
     o.item_count,

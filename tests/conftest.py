@@ -41,6 +41,8 @@ def _load_generator():
     path = ROOT / "data-generator" / "generate_data.py"
     spec = importlib.util.spec_from_file_location("pulse_generator", path)
     module = importlib.util.module_from_spec(spec)
+    # Register before executing: dataclasses look the module up in sys.modules.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 

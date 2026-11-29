@@ -16,7 +16,9 @@ FACTS = ["fact_orders", "fact_sales", "fact_payments",
 MARTS = ["mart_sales_daily", "mart_sales_monthly", "mart_customer_360",
          "mart_rfm_segments", "mart_cohort_retention", "mart_campaign_performance",
          "mart_regional_performance", "mart_inventory_health",
-         "mart_conversion_funnel", "mart_payment_health", "mart_executive_kpis"]
+         "mart_conversion_funnel", "mart_payment_health", "mart_executive_kpis",
+         "mart_payment_gateway_success", "mart_order_exceptions",
+         "mart_order_exceptions_monthly"]
 
 TOLERANCE = 0.01     # currency rounding across two aggregation paths
 
@@ -42,7 +44,7 @@ def test_surrogate_keys_are_unique(db, table, key):
 @pytest.mark.parametrize("dimension,key", [
     ("dim_customer", "customer_key"), ("dim_product", "product_key"),
     ("dim_store", "store_key"), ("dim_region", "region_key"),
-    ("dim_campaign", "campaign_key"),
+    ("dim_campaign", "campaign_key"), ("dim_date", "date_key"),
 ])
 def test_every_dimension_has_an_unknown_member(db, dimension, key):
     """The -1 member is what lets facts join inner-style without losing rows."""
@@ -57,6 +59,19 @@ def test_no_sales_row_points_at_an_unknown_dimension(db):
     for key in ["customer_key", "product_key", "store_key", "region_key"]:
         orphans = db.scalar(f"SELECT COUNT(*) FROM gold.fact_sales WHERE {key} = -1")
         assert orphans == 0, f"{orphans} fact_sales rows have an unknown {key}"
+
+
+@pytest.mark.parametrize("flag,status", [
+    ("is_cancelled", "cancelled"), ("is_returned", "returned"),
+    ("is_pending", "pending"),
+])
+def test_fact_orders_flags_rather_than_filters_non_revenue_orders(db, flag, status):
+    """Operations needs cancelled, returned and pending orders visible. They must
+    be present in the header fact and flagged, never dropped."""
+    expected = db.scalar(
+        f"SELECT COUNT(*) FROM silver.orders WHERE LOWER(TRIM(status)) = '{status}'")
+    flagged = db.scalar(f"SELECT COUNT(*) FROM gold.fact_orders WHERE {flag}")
+    assert flagged == expected, f"{flag}: silver has {expected}, fact has {flagged}"
 
 
 def test_campaign_key_may_legitimately_be_unknown(db):
