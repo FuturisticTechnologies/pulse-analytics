@@ -10,6 +10,7 @@ Two levels here:
 """
 from __future__ import annotations
 
+import json
 import uuid
 
 import pandas as pd
@@ -57,6 +58,19 @@ def test_foreign_key_check_finds_orphans(db):
     assert clean.run(db)["failed_rows"] == 0
 
 
+def test_orphan_orders_are_quarantined_not_loaded(db, raw_dir):
+    manifest = json.loads((raw_dir / "_manifest.json").read_text(encoding="utf-8"))
+    expected = manifest["injected_quality_issues"]["orders_orphan_customer"]
+    # Bronze must catch them, so the defect is visible rather than silently fixed.
+    caught = dq.foreign_key("bronze", "orders", "customer_id",
+                            "bronze", "customers", "customer_id").run(db)
+    assert caught["failed_rows"] > 0, "bronze did not catch the orphan orders"
+    assert db.scalar("SELECT COUNT(*) FROM silver.orders_quarantined") == expected
+    assert db.scalar("SELECT COUNT(*) FROM silver.orders o "
+                     "LEFT JOIN silver.customers c ON c.customer_id = o.customer_id "
+                     "WHERE c.customer_id IS NULL") == 0
+
+
 def test_reconciliation_check_compares_two_computations(db):
     agreeing = dq.reconciles("agrees", "gold", "fact_sales", """
         SELECT (SELECT SUM(net_amount) FROM gold.fact_sales  WHERE is_revenue) AS left_value,
@@ -101,6 +115,13 @@ def test_the_full_suite_passes_against_a_clean_build(db):
         + failures[["severity", "table_name", "check_name",
                     "failed_rows", "total_rows", "observed_value"]].to_string()
     )
+
+
+def test_every_non_zero_threshold_states_its_reason():
+    """A threshold without a stated reason becomes one nobody dares change (PULA-41)."""
+    for check in full_suite():
+        if check.threshold_pct > 0:
+            assert check.details.strip(), f"{check.name}: non-zero threshold has no reason"
 
 
 def test_the_suite_covers_every_quality_dimension():

@@ -7,7 +7,10 @@
 --      for determinism);
 --   2. some order lines carry a negative quantity from a returns-integration
 --      bug -> take the absolute value and recompute the money columns from
---      first principles rather than trusting the pre-computed totals.
+--      first principles rather than trusting the pre-computed totals;
+--   3. a few orders name a customer the source never had -> quarantined in
+--      silver.orders_quarantined, not loaded, because their revenue cannot be
+--      attributed to anyone.
 -- ===========================================================================
 
 DROP TABLE IF EXISTS silver.order_items;
@@ -30,6 +33,8 @@ FROM (
     SELECT b.*, ROW_NUMBER() OVER (PARTITION BY order_item_id ORDER BY _loaded_at DESC) AS _rn
     FROM bronze.order_items b
     WHERE order_item_id IS NOT NULL
+      AND order_id IN (SELECT order_id FROM bronze.orders
+                       WHERE customer_id IN (SELECT customer_id FROM silver.customers))
       AND order_id      IS NOT NULL
       AND product_id    IS NOT NULL
       AND quantity      IS NOT NULL
@@ -45,6 +50,7 @@ WITH deduped AS (
     WHERE order_id IS NOT NULL
       AND customer_id IS NOT NULL
       AND order_ts IS NOT NULL
+      AND customer_id IN (SELECT customer_id FROM silver.customers)
 ), line_totals AS (
     SELECT
         order_id,
@@ -68,6 +74,12 @@ SELECT
     CAST(EXTRACT(HOUR FROM d.order_ts) AS INTEGER)               AS order_hour,
     TRIM(d.channel)                                              AS channel,
     LOWER(TRIM(d.status))                                        AS status,
+    -- Reason is only meaningful for a cancelled or returned order; anything
+    -- recorded against another status is noise from an edited order and is
+    -- dropped. Blank becomes NULL so 'not recorded' is one value, not two.
+    CASE WHEN LOWER(TRIM(d.status)) IN ('cancelled', 'returned')
+         THEN NULLIF(LOWER(TRIM(COALESCE(d.status_reason, ''))), '')
+    END                                                          AS status_reason,
     COALESCE(NULLIF(TRIM(d.currency), ''), 'USD')                AS currency,
     CAST(d.campaign_id AS INTEGER)                               AS campaign_id,
     COALESCE(lt.items_lines, 0)                                  AS line_count,
@@ -85,7 +97,18 @@ SELECT
     CASE WHEN LOWER(TRIM(d.status)) = 'completed' THEN TRUE ELSE FALSE END AS is_revenue,
     CASE WHEN LOWER(TRIM(d.status)) = 'returned'  THEN TRUE ELSE FALSE END AS is_returned,
     CASE WHEN LOWER(TRIM(d.status)) = 'cancelled' THEN TRUE ELSE FALSE END AS is_cancelled,
+    CASE WHEN LOWER(TRIM(d.status)) = 'pending'   THEN TRUE ELSE FALSE END AS is_pending,
     CASE WHEN d.campaign_id IS NOT NULL THEN TRUE ELSE FALSE END           AS is_campaign_attributed
 FROM deduped d
 LEFT JOIN line_totals lt ON lt.order_id = d.order_id
 WHERE d._rn = 1;
+
+-- Orders from customers the source never had. Quarantined, not loaded: their
+-- revenue cannot be attributed to anyone. Kept for investigation.
+DROP TABLE IF EXISTS silver.orders_quarantined;
+CREATE TABLE silver.orders_quarantined AS
+SELECT DISTINCT b.order_id, b.customer_id, b.order_ts, b.order_date
+FROM bronze.orders b
+WHERE b.order_id IS NOT NULL
+  AND b.customer_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM silver.customers c WHERE c.customer_id = b.customer_id);

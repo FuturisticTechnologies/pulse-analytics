@@ -100,19 +100,52 @@ not double-counted.
 
 ### Churn
 
-**No completed order in `CHURN_WINDOW_DAYS` (default 90).**
+Nobody cancels in a non-contractual business. They simply stop buying, so
+churn is a **judgement about the purchase cycle**, not an observed event. Every
+choice below is deliberate and is written down so it can be argued with.
+
+**A customer has churned once they have gone longer than their segment's expected repurchase window since their last completed order.**
 
 ```
-is_churned = (as_of_date − last_order_date) > 90
+churn_date   = last_completed_order_date + window_days(segment)
+is_churned   = churn_date <= as_of_date
 ```
 
-- 90 days is a *choice*, set by `PULSE_CHURN_WINDOW_DAYS`. For a business whose
-  natural purchase cadence is quarterly it would be far too aggressive. It is
-  configurable precisely because it is not universal.
-- The **monthly churn rate** in `mart_churn_monthly` is a different, flow-based
-  measure: customers active last month who did not order this month, over
-  customers active last month. Both are legitimate; they answer different
-  questions, so both are published with distinct names.
+- **Segment** = the customer's highest-spend product category (ties broken
+  alphabetically). Customers with no revenue are excluded.
+- **Window** comes from `gold.churn_window_by_segment` (`database/analytics/044_mart_churn_monthly.sql`):
+
+  | Segment | Window (days) | Why |
+  | --- | ---: | --- |
+  | Grocery | 30 | weekly top-up cadence |
+  | Beauty | 60 | replenishment roughly every two months |
+  | Apparel | 120 | seasonal buying |
+  | Home & Kitchen | 180 | occasional replacement purchases |
+  | Sports | 180 | gear and seasonal, semi-annual |
+  | Electronics | 365 | annual upgrade cycle |
+  | any other segment | 90 | fallback (`PULSE_CHURN_WINDOW_DAYS` default) |
+
+  These are **judgement calls, not measurements**. Check them against the
+  observed gap between purchases before trusting any single figure, and treat a
+  change to a window as a change to the definition.
+- **Anchored** to `gold.analysis_window.as_of_date`. A churn date after the
+  as-of date has not happened yet, so it is not counted.
+- **Counted once**, in the calendar month the churn date falls in. A customer
+  who returns later is treated as active again; they are not netted back out of
+  the churn count. This is a judgement call, stated rather than hidden.
+- **Churn rate** = customers churned in the month ÷ customers active at the
+  start of the month, × 100. *Active at start* = first order before the month
+  and not yet churned by its first day.
+- **Revenue at risk** = net revenue the churned customers generated in the 365
+  days up to their last order, i.e. the annual value that walked away.
+
+Where: `gold.mart_churn_monthly`, one row per month and segment, plus an
+`All` rollup. The `All` rate is recomputed from summed counts, never averaged.
+Use `segment = 'All'` for the headline figure.
+
+The `is_churned` lifecycle flag above (`CHURN_WINDOW_DAYS`, default 90) is a
+separate, customer-level status for the customer dashboards. It is not the
+monthly churn definition, and the two should not be compared directly.
 
 ### Repeat rate
 
@@ -257,6 +290,22 @@ A decline that succeeds on retry is invisible to the customer and very visible
 to the gateway. One ambiguous "success rate" would be argued about in every
 review, so both are published with explicit names.
 
+**By gateway** (`gold.mart_payment_gateway_success`, Operations page), both
+rates are shown side by side with their denominators named:
+
+```
+attempt_success_rate_pct = attempts_captured / authorisation_attempts × 100   -- denominator A
+order_success_rate_pct   = orders_paid       / orders_attempted       × 100   -- denominator B
+```
+
+* Refund rows are **not** authorisation attempts and are in neither denominator.
+* An order is counted once, against the gateway of its **final** authorisation
+  attempt. Refunds never compete for "final" — before PULA-105 they did, which
+  made every captured-then-returned order count as unpaid and understated the
+  per-order rate by roughly 12 points on the test dataset.
+* The source records the payment method only, so the method is the gateway.
+* Published for the last 90 days and for all history.
+
 ### Recovery rate
 
 ```
@@ -291,7 +340,28 @@ conversion that event-counted funnels routinely show.
 
 ```
 cart_abandonment_pct = 100 − (sessions reaching purchase / sessions reaching add-to-cart × 100)
+drop_off_pct         = 100 − step_conversion_pct          -- per stage, vs the previous stage
 ```
+
+### Cancellations and returns by reason
+
+`gold.mart_order_exceptions` — one row per period × outcome × reason, with two
+denominators:
+
+| Metric | Denominator | Answers |
+| --- | --- | --- |
+| `share_of_outcome_pct` | all orders with the same outcome (A) | which reason to fix **first** |
+| `rate_of_orders_placed_pct` | all orders placed in the period (B) | did the fix **work** — comparable across periods |
+
+```
+cancellation_rate_pct = cancelled orders / orders placed × 100   -- a ratio of counts, never an average of daily rates
+return_rate_pct       = returned orders  / orders placed × 100
+```
+
+Reason codes are mapped to a label and a group (Product, Fulfilment, Customer,
+Payment, Inventory) in `044_mart_order_exceptions.sql`. A blank reason is
+reported as **Not recorded** and an unknown code as **Unmapped** — both stay in
+the totals. Monthly rates are in `gold.mart_order_exceptions_monthly`.
 
 ---
 
@@ -362,6 +432,7 @@ what the customer is worth, times how likely we are to lose them.
 | Marketing | `037_mart_marketing.sql` | `analytics/marketing/attribution.py` | `ROAS`, `CAC` |
 | Inventory | `039_mart_inventory_health.sql` | `analytics/inventory/optimisation.py` | `Stock On Hand` |
 | Funnel, payments | `040_mart_funnel_payments.sql` | — | `Conversion Rate %` |
+| Cancellations, returns | `044_mart_order_exceptions.sql` | — | — |
 | Executive | `041_mart_executive.sql` | — | all of the above |
 
 Reconciliation between the SQL implementations is asserted by

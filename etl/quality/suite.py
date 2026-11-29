@@ -45,14 +45,23 @@ def bronze_checks() -> list[Check]:
 
         not_null("bronze", "orders", "order_id"),
         not_null("bronze", "orders", "customer_id"),
+        # Orders from customers the source never had. Known and accepted: silver
+        # quarantines them into silver.orders_quarantined, so bronze only warns.
+        foreign_key("bronze", "orders", "customer_id", "bronze", "customers", "customer_id",
+                    severity="warning", threshold_pct=1.0),
         not_null("bronze", "orders", "order_ts"),
         not_null("bronze", "order_items", "order_id"),
         not_null("bronze", "customers", "customer_id"),
         not_null("bronze", "products", "product_id"),
 
-        # Known and accepted: the CRM allows an account without an email.
-        # Quantified at 2% so a real regression still trips it.
-        not_null("bronze", "customers", "email", severity="warning", threshold_pct=2.0),
+        # ACCEPTED REALITY (PULA-41, accepted by Geetha Nallamada): about 0.07% of
+        # customers, mostly acquired in-store before email capture was mandatory,
+        # have no email and never will. 1.0% is roughly 14x that rate: quiet for the
+        # known population, loud on a genuine regression.
+        not_null("bronze", "customers", "email", severity="warning", threshold_pct=1.0,
+                 details="Accepted reality: about 0.07% of customers have no email "
+                         "(in-store accounts from before email capture). Warns above 1.0%; "
+                         "see PULA-41."),
 
         # Known and accepted: the returns integration emits negative quantities.
         # Silver repairs them; bronze only has to notice.
@@ -75,6 +84,16 @@ def bronze_checks() -> list[Check]:
             details="Source system replays a small number of orders; de-duplicated in silver.",
         ),
 
+        # ACCEPTED REALITY (PULA-41, accepted by Geetha Nallamada): the historic event
+        # feed carries customer ids that never existed, about 0.4% of events. Silver
+        # nulls them, so silver stays at zero tolerance. 1.0% is roughly 2.5x the
+        # known rate.
+        foreign_key("bronze", "customer_events", "customer_id",
+                    "bronze", "customers", "customer_id",
+                    severity="warning", threshold_pct=1.0,
+                    details="Accepted reality: historic orphan customer ids in the event "
+                            "feed (about 0.4%). Silver nulls them; warns above 1.0%; "
+                            "see PULA-41."),
         expression_holds(
             "orders.total_amount is not negative", "bronze", "orders",
             "COALESCE(total_amount, 0) >= 0", dimension="validity",
@@ -104,6 +123,36 @@ def silver_checks() -> list[Check]:
 
         accepted_values("silver", "orders", "status", ORDER_STATUSES),
         accepted_values("silver", "payments", "status", PAYMENT_STATUSES),
+
+        # Known and accepted: the order system does not force a reason on a
+        # cancellation or a return. The dashboard shows the gap as 'Not
+        # recorded'; this check makes sure the gap stays small (PULA-105).
+        Check(
+            name="cancelled and returned orders carry a reason",
+            layer="silver", table="orders", dimension="completeness",
+            severity="warning", threshold_pct=10.0,
+            failing_sql=(
+                "SELECT COUNT(*) FILTER (WHERE status_reason IS NULL) AS failed_rows, "
+                "COUNT(*) AS total_rows "
+                "FROM silver.orders WHERE status IN ('cancelled', 'returned')"
+            ),
+            details="A blank reason cannot be acted on. Shown as 'Not recorded'.",
+        ),
+        # Payment success per order relies on exactly one deciding attempt per
+        # order. A refund ranked as 'final' made returned orders look unpaid.
+        Check(
+            name="at most one final attempt per order, never a refund",
+            layer="silver", table="payments", dimension="validity",
+            failing_sql=(
+                "SELECT COUNT(*) FILTER (WHERE finals > 1 OR refund_finals > 0) AS failed_rows, "
+                "COUNT(*) AS total_rows FROM ("
+                "SELECT order_id, "
+                "COUNT(*) FILTER (WHERE is_final_attempt) AS finals, "
+                "COUNT(*) FILTER (WHERE is_final_attempt AND is_refunded) AS refund_finals "
+                "FROM silver.payments GROUP BY order_id) f"
+            ),
+            details="Each order is decided by one authorisation attempt.",
+        ),
         accepted_values("silver", "customers", "loyalty_tier", LOYALTY_TIERS),
 
         # The repairs promised by the silver layer, asserted rather than assumed.
@@ -126,6 +175,7 @@ def silver_checks() -> list[Check]:
         ),
 
         # Referential integrity across the cleaned model.
+        # Orphan orders are quarantined in silver, so this must now be clean.
         foreign_key("silver", "orders", "customer_id", "silver", "customers", "customer_id"),
         foreign_key("silver", "orders", "store_id", "silver", "stores", "store_id"),
         foreign_key("silver", "order_items", "order_id", "silver", "orders", "order_id"),
@@ -254,6 +304,28 @@ def gold_checks() -> list[Check]:
                 (SELECT COUNT(*) FROM silver.orders)     AS right_value
             """,
             details="The star schema must not drop or duplicate orders.",
+        ),
+        reconciles(
+            "order exceptions reconcile to fact_orders", "gold", "mart_order_exceptions",
+            """
+            SELECT
+                (SELECT SUM(orders) FROM gold.mart_order_exceptions
+                  WHERE period = 'All history')                                AS left_value,
+                (SELECT COUNT(*) FROM gold.fact_orders
+                  WHERE is_cancelled OR is_returned)                           AS right_value
+            """,
+            details="Every cancelled or returned order appears under exactly one reason.",
+        ),
+        reconciles(
+            "gateway success counts every order once", "gold", "mart_payment_gateway_success",
+            """
+            SELECT
+                (SELECT SUM(orders_attempted) FROM gold.mart_payment_gateway_success
+                  WHERE period = 'All history')                                AS left_value,
+                (SELECT COUNT(DISTINCT order_id) FROM gold.fact_payments
+                  WHERE NOT is_refunded)                                       AS right_value
+            """,
+            details="The per-order denominator must count each paid-for order exactly once.",
         ),
 
         # ---- funnel sanity --------------------------------------------------
