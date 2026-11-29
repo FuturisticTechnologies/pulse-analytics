@@ -133,7 +133,8 @@ def retention_summary() -> pd.DataFrame:
 
 
 def churn_monthly() -> pd.DataFrame:
-    frame = query("SELECT * FROM gold.mart_churn_monthly ORDER BY activity_month")
+    frame = query("SELECT * FROM gold.mart_churn_monthly WHERE segment = 'All' "
+                  "ORDER BY activity_month")
     frame["activity_month"] = pd.to_datetime(frame["activity_month"])
     return frame
 
