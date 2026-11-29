@@ -96,8 +96,6 @@ SELECT
     CAST(o.order_date - LAG(o.order_date) OVER (PARTITION BY o.customer_id ORDER BY o.order_ts)
          AS INTEGER)                                    AS days_since_prev_order
 FROM silver.orders o
--- LEFT join on purpose: an order whose date does not resolve must stay in the
--- fact (on the -1 member), not disappear and break the one-row-per-order rule.
 LEFT JOIN gold.dim_date d ON d.date_value = o.order_date
 LEFT JOIN gold.dim_customer c  ON c.customer_id = o.customer_id
 LEFT JOIN gold.dim_store    s  ON s.store_id    = o.store_id

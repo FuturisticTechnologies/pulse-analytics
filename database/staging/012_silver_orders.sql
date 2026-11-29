@@ -97,7 +97,6 @@ SELECT
     CASE WHEN LOWER(TRIM(d.status)) = 'completed' THEN TRUE ELSE FALSE END AS is_revenue,
     CASE WHEN LOWER(TRIM(d.status)) = 'returned'  THEN TRUE ELSE FALSE END AS is_returned,
     CASE WHEN LOWER(TRIM(d.status)) = 'cancelled' THEN TRUE ELSE FALSE END AS is_cancelled,
-    -- Open orders stay in the fact, flagged, so operations can see the backlog.
     CASE WHEN LOWER(TRIM(d.status)) = 'pending'   THEN TRUE ELSE FALSE END AS is_pending,
     CASE WHEN d.campaign_id IS NOT NULL THEN TRUE ELSE FALSE END           AS is_campaign_attributed
 FROM deduped d
