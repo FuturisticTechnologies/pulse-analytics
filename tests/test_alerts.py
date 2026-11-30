@@ -74,3 +74,9 @@ def test_owner_whitespace_is_trimmed(monkeypatch):
 def test_empty_quality_run_raises_no_alert():
     report = _report([])
     assert build_alert("r1", aborted=False, report=report) is None
+
+def test_abort_with_only_warnings_lists_no_checks():
+    report = _report([("fail", "warning", "bronze", "customers_email_not_null")])
+    alert = build_alert("r1", aborted=True, report=report)
+    assert alert.reason == "pipeline aborted"
+    assert alert.failed_checks == ()
