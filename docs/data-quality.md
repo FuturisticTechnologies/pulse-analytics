@@ -200,3 +200,14 @@ not yet understand the check.
     blocked on an organisational decision (PULA-120).
 - **No quarantine.** Failing rows are counted, not diverted to a quarantine
   table for reprocessing. At this data volume, fixing forward is cheaper.
+
+## Which failures alert
+
+| Outcome | Alerts? | Where it shows |
+|---|---|---|
+| Pipeline run aborts | Yes, `ALERT` reason `pipeline aborted` | Log, and `ops.pipeline_runs` |
+| ERROR-severity check fails | Yes, `ALERT` reason `error-severity data-quality checks failed` | Log and the quality report |
+| WARNING-severity check fails | No | Quality report and dashboard only |
+| Check passes | No | Quality report |
+
+Alert delivery is not wired yet. See `docs/alert-rota-decision.md` (PULA-120).
