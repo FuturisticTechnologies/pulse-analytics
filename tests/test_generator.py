@@ -5,8 +5,12 @@ the wrong thing. These assertions are the ones the rest of the suite relies on.
 """
 from __future__ import annotations
 
+import json
+
 import pandas as pd
 import pytest
+
+from etl.extract.api_source import QUOTE_CURRENCIES
 
 
 @pytest.fixture(scope="module")
@@ -17,6 +21,10 @@ def tables(raw_dir):
                      "orders", "order_items", "payments", "inventory_snapshots",
                      "customer_events"]
     }
+
+
+def _manifest(raw_dir):
+    return json.loads((raw_dir / "_manifest.json").read_text(encoding="utf-8"))
 
 
 def test_every_table_is_written(raw_dir, tables):
@@ -40,9 +48,14 @@ def test_generation_is_deterministic(tmp_path, generator_module):
         assert left == right, f"{name}.csv differs between two identical runs"
 
 
-def test_orders_reference_real_customers_and_stores(tables):
+def test_orders_reference_real_customers_and_stores(tables, raw_dir):
+    """Only the deliberately orphaned orders may point at a missing customer,
+    and the number of them must be exactly what the manifest records."""
     orders = tables["orders"]
-    assert orders["customer_id"].isin(tables["customers"]["customer_id"]).all()
+    known = orders["customer_id"].isin(tables["customers"]["customer_id"])
+    orphaned = orders.loc[~known, "order_id"].nunique()
+    expected = _manifest(raw_dir)["injected_quality_issues"]["orders_orphan_customer"]
+    assert orphaned == expected
     assert orders["store_id"].isin(tables["stores"]["store_id"]).all()
 
 
@@ -96,6 +109,68 @@ def test_data_quality_defects_are_actually_injected(tables):
     assert orphans.any(), "no orphan events injected"
     messy = tables["customers"]["loyalty_tier"].dropna()
     assert (messy != messy.str.strip()).any(), "no whitespace noise in loyalty_tier"
+
+
+def test_missing_email_is_the_documented_rate(tables, raw_dir):
+    """0.07% of customers, rounded to whole customers and never zero."""
+    manifest = _manifest(raw_dir)
+    assert manifest["defect_rates"]["missing_email"] == 0.0007
+    expected = max(1, int(round(len(tables["customers"]) * 0.0007)))
+    assert tables["customers"]["email"].isna().sum() == expected
+    assert manifest["injected_quality_issues"]["customers_missing_email"] == expected
+
+
+def test_loyalty_tier_drift_uses_only_the_documented_spellings(tables, raw_dir):
+    """Drift is 'gold ' (lower case, trailing space) or 'GOLD' - never anything else."""
+    canonical = {"Bronze", "Silver", "Gold", "Platinum"}
+    tiers = tables["customers"]["loyalty_tier"].dropna()
+    drifted = tiers[~tiers.isin(canonical)]
+    assert len(drifted) == _manifest(raw_dir)["injected_quality_issues"]["customers_messy_tier"]
+    for value in drifted:
+        assert value.strip().title() in canonical, f"unknown tier spelling {value!r}"
+        assert value == value.upper() or value == value.strip().lower() + " ", \
+            f"tier drift {value!r} is neither upper case nor lower case with a trailing space"
+
+
+def test_replayed_orders_land_again_with_a_later_ingest_time(tables):
+    orders = tables["orders"].copy()
+    orders["ingested_at"] = pd.to_datetime(orders["ingested_at"])
+    orders["order_ts"] = pd.to_datetime(orders["order_ts"])
+    replayed = orders[orders["order_id"].duplicated(keep=False)]
+    assert not replayed.empty, "no replayed orders injected"
+    # Each order is replayed at most once, so every replayed order has two ingest times.
+    assert (replayed.groupby("order_id")["ingested_at"].nunique() == 2).all()
+    assert (orders["ingested_at"] > orders["order_ts"]).all(), \
+        "every ingest must happen after the order was placed"
+
+
+def test_weekend_fx_dates_are_missing_from_the_feed(raw_dir):
+    """A business-day feed has no weekend rates. With the default gap rate of
+    100%, not one weekend date may survive in the FX feed."""
+    manifest = _manifest(raw_dir)
+    assert manifest["defect_rates"]["fx_weekend_gaps"] == 1.0
+    fx = pd.read_csv(raw_dir / "fx_rates.csv", parse_dates=["rate_date"])
+    assert (fx["rate_date"].dt.dayofweek < 5).all(), "a weekend FX rate survived"
+    assert manifest["injected_quality_issues"]["fx_weekend_rows_missing"] > 0
+    assert set(fx["quote_currency"]) == set(QUOTE_CURRENCIES)
+
+
+def test_every_seeded_defect_rate_is_documented(raw_dir, generator_module):
+    """Every defect has a recorded rate and a documented CLI flag (PULA-15)."""
+    fields = set(generator_module.DefectRates.__dataclass_fields__)
+    assert set(_manifest(raw_dir)["defect_rates"]) == fields
+    flags = {
+        "replayed_orders": "--replay-rate",
+        "negative_quantities": "--negative-qty-rate",
+        "tier_drift": "--tier-drift-rate",
+        "missing_email": "--missing-email-rate",
+        "orphan_orders": "--orphan-order-rate",
+        "orphan_events": "--orphan-event-rate",
+        "fx_weekend_gaps": "--fx-weekend-gap-rate",
+    }
+    assert set(flags) == fields
+    for flag in flags.values():
+        assert flag in generator_module.__doc__, f"{flag} is not documented"
 
 
 def test_inventory_is_simulated_against_real_demand(tables):
@@ -157,3 +232,41 @@ def test_blended_roas_is_realistic(tables, generator_module):
         f"blended ROAS is {roas:.2f}, expected around "
         f"{generator_module.TARGET_BLENDED_ROAS}"
     )
+
+
+def test_only_cancelled_and_returned_orders_carry_a_reason(tables, generator_module):
+    orders = tables["orders"]
+    exceptions = orders["status"].isin(["cancelled", "returned"])
+    assert orders.loc[~exceptions, "status_reason"].isna().all()
+
+    cancelled = orders.loc[orders["status"] == "cancelled", "status_reason"].dropna()
+    returned = orders.loc[orders["status"] == "returned", "status_reason"].dropna()
+    assert set(cancelled) <= set(generator_module.CANCELLATION_REASONS)
+    assert set(returned) <= set(generator_module.RETURN_REASONS)
+
+    # Most exceptions have a reason, but not all - the gap is deliberate.
+    missing_share = orders.loc[exceptions, "status_reason"].isna().mean()
+    assert 0 < missing_share < 0.15
+
+
+def test_reason_column_does_not_disturb_any_other_draw(tmp_path, generator_module):
+    """The reasons use their own random stream. Adding them must not move a
+    single value in any other table, or every published figure would shift."""
+    generator_module.main(["--seed", "7", "--customers", "40", "--products", "10",
+                           "--orders", "200", "--events", "300", "--campaigns", "3",
+                           "--output", str(tmp_path)])
+    generator = generator_module.PulseDataGenerator
+    original = generator._status_reasons
+    try:
+        generator._status_reasons = lambda self, status: [None] * len(status)
+        generator_module.main(["--seed", "7", "--customers", "40", "--products", "10",
+                               "--orders", "200", "--events", "300", "--campaigns", "3",
+                               "--output", str(tmp_path / "without")])
+    finally:
+        generator._status_reasons = original
+    with_reasons = pd.read_csv(tmp_path / "orders.csv").drop(columns="status_reason")
+    without = pd.read_csv(tmp_path / "without" / "orders.csv").drop(columns="status_reason")
+    pd.testing.assert_frame_equal(with_reasons, without)
+    for name in ["order_items", "payments", "customers", "customer_events"]:
+        pd.testing.assert_frame_equal(pd.read_csv(tmp_path / f"{name}.csv"),
+                                      pd.read_csv(tmp_path / "without" / f"{name}.csv"))

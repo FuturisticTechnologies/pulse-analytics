@@ -47,7 +47,7 @@ def monthly_retention_rate() -> float:
 
     frame = get_database().query(
         "SELECT retention_rate_pct FROM gold.mart_churn_monthly "
-        "WHERE retention_rate_pct IS NOT NULL"
+        "WHERE segment = 'All' AND retention_rate_pct IS NOT NULL"
     )
     if frame.empty:
         return 0.5
@@ -143,6 +143,27 @@ def ltv_to_cac(scored: pd.DataFrame) -> pd.DataFrame:
                    "ltv_cac_ratio", "verdict"]]
 
 
+def cohort_shape(cohorts: pd.DataFrame) -> pd.DataFrame:
+    """The median cumulative-LTV curve across cohorts, by month since acquisition.
+
+    Returns one row per month with the median cumulative LTV (cummax-forced,
+    cumulative value cannot fall) and ltv_index, which is that curve relative to
+    month 0. Used to project young cohorts and to draw the projection on the page.
+    """
+    # MEDIAN, not mean: one cohort containing a whale would otherwise define
+    # the shape of the curve for every other cohort. And the index is forced
+    # non-decreasing with cummax - cumulative LTV cannot fall, so a dip is
+    # sampling noise from thin cohorts, not a real behaviour.
+    curve = (
+        cohorts.groupby("months_since")["cumulative_ltv"]
+        .median().round(2).rename("avg_cumulative_ltv").reset_index()
+    )
+    curve["avg_cumulative_ltv"] = curve["avg_cumulative_ltv"].cummax()
+    curve["ltv_index"] = (curve["avg_cumulative_ltv"] /
+                          max(curve["avg_cumulative_ltv"].iloc[0], 0.01)).round(3)
+    return curve
+
+
 def cohort_curve_clv() -> pd.DataFrame:
     """Extrapolate mature cohorts' cumulative-LTV curve onto younger ones.
 
@@ -155,17 +176,7 @@ def cohort_curve_clv() -> pd.DataFrame:
     if cohorts.empty:
         return cohorts
 
-    # MEDIAN, not mean: one cohort containing a whale would otherwise define
-    # the shape of the curve for every other cohort. And the index is forced
-    # non-decreasing with cummax - cumulative LTV cannot fall, so a dip is
-    # sampling noise from thin cohorts, not a real behaviour.
-    curve = (
-        cohorts.groupby("months_since")["cumulative_ltv"]
-        .median().round(2).rename("avg_cumulative_ltv").reset_index()
-    )
-    curve["avg_cumulative_ltv"] = curve["avg_cumulative_ltv"].cummax()
-    curve["ltv_index"] = (curve["avg_cumulative_ltv"] /
-                          max(curve["avg_cumulative_ltv"].iloc[0], 0.01)).round(3)
+    curve = cohort_shape(cohorts)
 
     latest = (
         cohorts.sort_values("months_since")

@@ -202,6 +202,48 @@ def test_cohort_curve_is_non_decreasing(db):
 
 
 # --------------------------------------------------------------------------- #
+# Monthly churn mart (PULSE-75)
+# --------------------------------------------------------------------------- #
+def test_churn_mart_is_anchored_to_the_analysis_window(db):
+    """No churn month may run past the analysis as-of date."""
+    from analytics.common import datasets
+    from pulse.db import get_database
+    as_of = pd.Timestamp(datasets.analysis_date())
+    frame = get_database().query("SELECT MAX(activity_month) AS m FROM gold.mart_churn_monthly")
+    assert pd.Timestamp(frame["m"].iloc[0]) <= as_of
+
+
+def test_churn_mart_counts_are_consistent(db):
+    from pulse.db import get_database
+    frame = get_database().query("SELECT * FROM gold.mart_churn_monthly")
+    assert {"All"} <= set(frame["segment"])
+    assert (frame["churned_customers"] <= frame["base_customers"]).all()
+    assert (frame["revenue_at_risk"] >= 0).all()
+    rates = frame.dropna(subset=["churn_rate_pct"])
+    assert rates["churn_rate_pct"].between(0, 100).all()
+    # Each rate is rounded on its own, so allow one hundredth of a point.
+    assert ((rates["retention_rate_pct"] - (100 - rates["churn_rate_pct"])).abs() <= 0.011).all()
+
+
+def test_churn_mart_all_row_is_the_sum_of_its_segments(db):
+    from pulse.db import get_database
+    frame = get_database().query("SELECT * FROM gold.mart_churn_monthly")
+    segments = frame[frame["segment"] != "All"].groupby("activity_month")["churned_customers"].sum()
+    total = frame[frame["segment"] == "All"].set_index("activity_month")["churned_customers"]
+    assert (segments.reindex(total.index).fillna(0) == total).all()
+
+
+def test_churn_windows_are_defined_per_segment(db):
+    """Every segment in the mart must have an explicit, stated window."""
+    from pulse.db import get_database
+    db_ = get_database()
+    windows = db_.query("SELECT segment, window_days FROM gold.churn_window_by_segment")
+    assert windows["window_days"].between(1, 730).all()
+    seen = set(db_.query("SELECT DISTINCT segment FROM gold.mart_churn_monthly")["segment"])
+    assert seen - {"All"} <= set(windows["segment"]) | {"Unassigned"}
+
+
+# --------------------------------------------------------------------------- #
 # Sales models
 # --------------------------------------------------------------------------- #
 def test_decomposition_is_additive(db):
@@ -372,3 +414,11 @@ def test_category_demand_forecast_covers_every_category(db):
     frame = forecast.forecast_category_demand(horizon_weeks=4)
     assert set(frame["category"]) == set(datasets.sales_lines()["category"].unique())
     assert (frame["forecast_units"] >= 0).all()
+
+
+def test_cohort_shape_never_falls(db):
+    """Cumulative LTV cannot fall, so the median shape cannot either (PULA-78)."""
+    from analytics.common import datasets
+    shape = clv.cohort_shape(datasets.cohorts())
+    assert not shape.empty
+    assert (shape["avg_cumulative_ltv"].diff().dropna() >= 0).all()

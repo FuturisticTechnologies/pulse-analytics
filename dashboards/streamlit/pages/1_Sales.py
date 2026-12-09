@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -79,21 +80,23 @@ def trend_chart() -> go.Figure:
         frame = (frame.set_index("order_date")
                  .resample("MS")[["revenue", "gross_profit"]].sum().reset_index())
 
-    figure = go.Figure()
+    # PULA-66 / ADR-004: no secondary y-axis. Revenue and gross profit are two
+    # stacked charts sharing one x-axis, so the series are read against time
+    # without a crossing point that comes from two different scales.
+    figure = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.14,
+                           subplot_titles=("Revenue", "Gross profit"))
     figure.add_trace(go.Scatter(
         x=frame["order_date"], y=frame["revenue"], name="Revenue",
         mode="lines", line=dict(color=theme.series_colour(0), width=2),
         hovertemplate="%{y:$,.0f}<extra>Revenue</extra>",
-    ))
-    # Profit is also dollars, so it belongs on the same axis. Two different
-    # units would need two charts, never a second y-scale.
+    ), row=1, col=1)
     figure.add_trace(go.Scatter(
         x=frame["order_date"], y=frame["gross_profit"], name="Gross profit",
         mode="lines", line=dict(color=theme.series_colour(2), width=2),
         hovertemplate="%{y:$,.0f}<extra>Gross profit</extra>",
-    ))
+    ), row=2, col=1)
     return theme.apply(figure, f"{granularity} revenue and gross profit",
-                       height=360, y_prefix="$")
+                       height=560, y_prefix="$")
 
 
 st.plotly_chart(trend_chart(), width="stretch")
