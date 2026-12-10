@@ -17,16 +17,18 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
-from pulse.config import PATHS
-from pulse.db import get_database
-from pulse.logging_utils import banner, get_logger
 from etl.load import load_bronze
 from etl.quality import checks as dq
+from etl.quality import drift
 from etl.quality.suite import SUITES
 from etl.run_context import RunContext
 from etl.transform import build_layers
+from pulse.config import PATHS
+from pulse.db import get_database
+from pulse.logging_utils import banner, get_logger
 
 log = get_logger("etl.pipeline")
 
@@ -86,7 +88,9 @@ def run_pipeline(
         if "quality" in stages:
             with ctx.stage("data-quality suite") as s:
                 suite = SUITES[quality_suite]()
-                quality_report = dq.run_checks(suite, run_id=ctx.run_id, db=db)
+                drift_results = drift.run_drift(db, ctx.run_id, datetime.now())
+                quality_report = dq.run_checks(suite, run_id=ctx.run_id, db=db,
+                                               extra=drift_results)
                 s["rows_out"] = quality_report.total
                 s["message"] = (
                     f"{len(quality_report.failed)} failed "

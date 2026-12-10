@@ -89,3 +89,19 @@ CREATE TABLE IF NOT EXISTS ops.load_watermarks (
     watermark_value TIMESTAMP,
     updated_at      TIMESTAMP
 );
+
+-- One row per profiled category value (or one row per numeric column) per run.
+-- Drift detection compares each run's profile with the trailing history here.
+CREATE TABLE IF NOT EXISTS ops.column_profiles (
+    run_id          VARCHAR(40),
+    checked_at      TIMESTAMP,
+    layer           VARCHAR(20),
+    table_name      VARCHAR(80),
+    column_name     VARCHAR(80),
+    profile_kind    VARCHAR(10),     -- category | numeric
+    category_value  VARCHAR(200),    -- category value, or * for numeric columns
+    row_count       BIGINT,
+    distinct_count  BIGINT,          -- categorical columns only
+    mean_value      DOUBLE PRECISION,-- numeric columns only
+    stddev_value    DOUBLE PRECISION
+);
