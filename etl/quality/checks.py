@@ -308,7 +308,8 @@ class QualityReport:
 
 def run_checks(checks: list[Check], run_id: str, db: Database | None = None,
                persist: bool = True,
-               on_error: Callable[[Check, Exception], None] | None = None) -> QualityReport:
+               on_error: Callable[[Check, Exception], None] | None = None,
+               extra: list[dict] | None = None) -> QualityReport:
     """Execute every check, persist the results, return a report.
 
     A check that raises is recorded as a failure rather than aborting the suite:
@@ -336,6 +337,12 @@ def run_checks(checks: list[Check], run_id: str, db: Database | None = None,
         result["run_id"] = run_id
         result["checked_at"] = checked_at
         rows.append(result)
+
+    # Results produced outside the Check objects, such as drift detection.
+    for item in extra or []:
+        item["run_id"] = run_id
+        item["checked_at"] = checked_at
+        rows.append(item)
 
     results = pd.DataFrame(rows)[RESULT_COLUMNS] if rows else pd.DataFrame(columns=RESULT_COLUMNS)
 
